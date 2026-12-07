@@ -1,14 +1,18 @@
 package com.iuresti.proxy;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 
 @RestController
 public class ConfigController {
 
+    private static final Logger logger = LoggerFactory.getLogger(ConfigController.class);
     private final Map<Integer, TcpForwarder> activeRules = new HashMap<>();
 
     @PostMapping("forward")
@@ -16,9 +20,13 @@ public class ConfigController {
 
         if (!activeRules.containsKey(forwardRule.getListenPort())) {
             TcpForwarder tcpForwarder = new TcpForwarder(forwardRule);
+            try {
+                tcpForwarder.start();
+            } catch (IOException e) {
+                logger.error("Unable to listen on port {}", forwardRule.getListenPort(), e);
+                return ResponseEntity.badRequest().build();
+            }
             activeRules.put(forwardRule.getListenPort(), tcpForwarder);
-
-            tcpForwarder.start();
         } else {
             return ResponseEntity.badRequest().build();
         }

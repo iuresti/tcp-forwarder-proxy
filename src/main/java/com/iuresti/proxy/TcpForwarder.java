@@ -23,9 +23,10 @@ public class TcpForwarder {
     private final String forwardHost;
     private final int forwardPort;
     private static final Logger logger = LoggerFactory.getLogger(TcpForwarder.class);
-    private boolean keepActive;
-    private boolean blockIn;
-    private boolean blockOut;
+    private volatile boolean keepActive;
+    private volatile boolean blockIn;
+    private volatile boolean blockOut;
+    private volatile ServerSocket serverSocket;
     private final Map<String, ActiveConnection> activeConnections = new HashMap<>();
 
     private class ActiveConnection {
@@ -91,13 +92,15 @@ public class TcpForwarder {
         this.forwardPort = forwardRule.getForwardPort();
     }
 
-    public void start() {
+    public void start() throws IOException {
+        ServerSocket listener = new ServerSocket(listenPort);
+        serverSocket = listener;
+        logger.info("TCP Forwarder started on port {} -> {}:{}", listenPort, forwardHost, forwardPort);
+        keepActive = true;
         executor.submit(() -> {
-            try (ServerSocket serverSocket = new ServerSocket(listenPort)) {
-                logger.info("TCP Forwarder started on port {} -> {}:{}", listenPort, forwardHost, forwardPort);
-                keepActive = true;
+            try (listener) {
                 while (!Thread.currentThread().isInterrupted() && keepActive) {
-                    Socket clientSocket = serverSocket.accept();
+                    Socket clientSocket = listener.accept();
                     ActiveConnection activeConnection = new ActiveConnection();
 
                     activeConnections.put(activeConnection.id, activeConnection);
@@ -105,7 +108,9 @@ public class TcpForwarder {
                     executor.submit(() -> activeConnection.handleClient(clientSocket));
                 }
             } catch (IOException ex) {
-                logger.error("Listener error", ex);
+                if (keepActive) {
+                    logger.error("Listener error", ex);
+                }
             }
             logger.info("Listener {} stopped", listenPort);
         });
@@ -130,6 +135,13 @@ public class TcpForwarder {
 
     public void stop() {
         keepActive = false;
+        try {
+            if (serverSocket != null) {
+                serverSocket.close();
+            }
+        } catch (IOException e) {
+            logger.error("Error closing listener on port {}", listenPort, e);
+        }
         logger.info("TCP Forwarder stopped for port {}", listenPort);
         activeConnections.values().forEach(ActiveConnection::close);
         activeConnections.clear();
